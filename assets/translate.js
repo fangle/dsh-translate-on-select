@@ -1,7 +1,9 @@
 /* dsh-translate-on-select —— 前端划词翻译卡片。
  *
- * 行为：鼠标选中非中文内容 → 在选区最右下角亮起小圆点 → 点击圆点才发请求，
- * 并在选区下方浮出卡片显示简体中文译文。不点圆点不会产生任何翻译请求。
+ * 触发方式可在 DSH 设置里选择：
+ *   immediate  选中后立即翻译
+ *   click      选中后亮起右下角小圆点，点击圆点才翻译（默认）
+ *   hover      选中后亮起圆点，鼠标在圆点上停留一段时间后翻译
  * 纯原生实现，不依赖 DSH 内部模块；样式全部收在下面的 CSS 字符串里。
  */
 ;(function () {
@@ -101,6 +103,14 @@
     '.dsh-tg-trigger:hover{opacity:1;transform:scale(1.35);box-shadow:0 0 0 2px rgba(255,255,255,.95),0 2px 8px rgba(234,88,12,.55)}',
     '.dsh-tg-trigger:active{transform:scale(.9)}',
     '.dsh-tg-trigger:focus-visible{opacity:1;outline:2px solid #f97316;outline-offset:1px}',
+    // 悬停触发时的蓄力环：外圈在设定时长内走完一圈，给"还要等多久"一个可见反馈
+    '.dsh-tg-trigger::after{',
+    '  content:"";position:absolute;inset:-4px;border-radius:50%;pointer-events:none;',
+    '  border:1.5px solid rgba(249,115,22,.85);opacity:0;transform:scale(.82);',
+    '}',
+    '.dsh-tg-trigger[data-arming="1"]::after{opacity:1;animation:dshTgArm var(--tg-arm,800ms) linear forwards}',
+    '@keyframes dshTgArm{from{opacity:.15;transform:scale(.8)}to{opacity:1;transform:scale(1.25)}}',
+    '@media (prefers-reduced-motion:reduce){.dsh-tg-trigger::after{animation:none!important;opacity:.8}}',
     '@media (prefers-reduced-motion:reduce){.dsh-tg-trigger{transition:none}}',
   ].join('\n')
 
@@ -169,6 +179,18 @@
     return langName(to)
   }
 
+  // 合并宿主下发的配置；设置页保存后会广播 dsh-translate-config-changed
+  function applyConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return
+    if (cfg.to) state.to = String(cfg.to)
+    if (cfg.trigger === 'immediate' || cfg.trigger === 'click' || cfg.trigger === 'hover') {
+      state.trigger = cfg.trigger
+    }
+    var delay = Number(cfg.hoverDelay)
+    if (Number.isFinite(delay)) state.hoverDelay = Math.min(3000, Math.max(200, Math.round(delay)))
+    if (state.trigger !== 'hover') disarmHover()
+  }
+
   var SVG = {
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
@@ -179,10 +201,20 @@
   // ------------------------------------------------------------ 卡片
   var card = null
   var els = null
-  var state = { text: '', result: null, error: '', to: 'zh-Hans', visible: false, token: 0 }
+  var state = {
+    text: '',
+    result: null,
+    error: '',
+    to: 'zh-Hans',
+    visible: false,
+    token: 0,
+    trigger: 'click',
+    hoverDelay: 800,
+  }
   var cache = new Map()
   var inflight = null
   var hideTimer = null
+  var hoverTimer = null
 
   // 选区右下角的触发点，以及它代表的选区内容
   var trigger = null
@@ -371,8 +403,12 @@
     trigger.addEventListener('click', function (e) {
       e.preventDefault()
       e.stopPropagation()
+      disarmHover()
       triggerTranslate()
     })
+    // 悬停模式：进入圆点开始蓄力，移出则取消
+    trigger.addEventListener('mouseenter', armHover)
+    trigger.addEventListener('mouseleave', disarmHover)
     document.body.appendChild(trigger)
     return trigger
   }
@@ -386,6 +422,8 @@
   function showTrigger(text, rect) {
     ensureTrigger()
     pending = { text: text, rect: rect }
+    disarmHover()
+    trigger.style.setProperty('--tg-arm', state.hoverDelay + 'ms')
     var vw = window.innerWidth
     var vh = window.innerHeight
     var size = 10
@@ -405,16 +443,47 @@
   }
 
   function hideTrigger(clearPending) {
-    if (trigger) trigger.removeAttribute('data-show')
+    disarmHover()
+    if (trigger) {
+      trigger.removeAttribute('data-show')
+      trigger.removeAttribute('data-arming')
+    }
     if (clearPending !== false) pending = null
+  }
+
+  // 悬停蓄力：只有 hover 模式才计时；click 模式仍可直接点击
+  function armHover() {
+    if (state.trigger !== 'hover' || !pending) return
+    disarmHover()
+    if (trigger) trigger.setAttribute('data-arming', '1')
+    hoverTimer = setTimeout(function () {
+      hoverTimer = null
+      triggerTranslate()
+    }, state.hoverDelay)
+  }
+
+  function disarmHover() {
+    if (hoverTimer) {
+      clearTimeout(hoverTimer)
+      hoverTimer = null
+    }
+    if (trigger) {
+      trigger.removeAttribute('data-arming')
+      // 重新触发 CSS 动画：同一个圆点上连续悬停时也能再走一圈
+      void trigger.offsetWidth
+    }
+  }
+
+  function activate(text, rect) {
+    hideTrigger()
+    show(text, rect)
+    run(text, {})
   }
 
   function triggerTranslate() {
     if (!pending) return
     var next = pending
-    hideTrigger()
-    show(next.text, next.rect)
-    run(next.text, {})
+    activate(next.text, next.rect)
   }
 
   // ------------------------------------------------------------ 取译文
@@ -566,9 +635,10 @@
       return
     }
 
-    // 新选区不再自动请求，只亮起右下角的小圆点；点它才翻译
+    // 新选区：立即模式直接翻译；另外两种模式只亮起右下角小圆点
     if (state.visible) hide()
-    showTrigger(text, rect)
+    if (state.trigger === 'immediate') activate(text, rect)
+    else showTrigger(text, rect)
   }
 
   document.addEventListener(
@@ -640,15 +710,23 @@
     } catch (err) {}
   }
 
-  // 预读一次配置，拿到目标语言（失败也无所谓，translate 会用宿主默认值）
-  try {
-    fetch(CONFIG_API, { credentials: 'same-origin' })
-      .then(function (r) {
-        return r.json()
-      })
-      .then(function (j) {
-        if (j && j.ok && j.config && j.config.to) state.to = j.config.to
-      })
-      .catch(function () {})
-  } catch (err) {}
+  // 预读一次配置，拿到目标语言与触发方式（失败也无所谓，用上面的默认值）
+  function loadConfig() {
+    try {
+      fetch(CONFIG_API, { credentials: 'same-origin' })
+        .then(function (r) {
+          return r.json()
+        })
+        .then(function (j) {
+          if (j && j.ok && j.config) applyConfig(j.config)
+        })
+        .catch(function () {})
+    } catch (err) {}
+  }
+  loadConfig()
+
+  // 设置页保存后广播，让已经打开的页面立即切换触发方式，不必刷新
+  window.addEventListener('dsh-translate-config-changed', function (e) {
+    applyConfig(e && e.detail)
+  })
 })()

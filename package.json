@@ -1,12 +1,17 @@
 {
   "name": "dsh-translate-on-select",
-  "version": "0.1.2",
-  "description": "DSH 划词翻译：选中非中文内容后，在选区右下角显示小圆点，点击圆点才翻译并就地浮出简体中文译文",
+  "version": "0.1.3",
+  "description": "DSH 划词翻译：选中非中文内容后可选择立即翻译、点击小圆点或悬停圆点触发，并就地浮出简体中文译文",
   "type": "module",
   "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client.js"
+  },
   "files": [
     "lib",
     "assets",
+    "client.js",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -34,6 +39,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   }
 }
