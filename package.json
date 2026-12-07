@@ -1,7 +1,7 @@
 {
   "name": "dsh-translate-on-select",
-  "version": "0.1.1",
-  "description": "DSH 划词翻译：鼠标选中非中文内容后，在选区下方就地浮出简体中文译文",
+  "version": "0.1.2",
+  "description": "DSH 划词翻译：选中非中文内容后，在选区右下角显示小圆点，点击圆点才翻译并就地浮出简体中文译文",
   "type": "module",
   "main": "lib/index.js",
   "files": [

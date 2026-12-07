@@ -1,25 +1,25 @@
 # dsh-translate-on-select
 
-**DSH 划词翻译插件：鼠标选中非中文内容后，在选区下方就地浮出一张卡片显示简体中文译文。**
+**DSH 划词翻译插件：选中非中文内容后，在选区右下角亮起一个小圆点，点击圆点才翻译，并在选区下方就地显示简体中文译文。**
 
-选中即翻 —— 不用快捷键、不用装浏览器扩展、不用离开当前页面。
+点圆点才翻 —— 不自动发请求、不用快捷键、不用装浏览器扩展、不用离开当前页面。
 
 ![翻译卡片示意图](https://raw.githubusercontent.com/syzke/dsh-translate-on-select/main/docs/preview.svg)
 
-> 上图是卡片外观的**示意**（非真实截图）。实际效果：选中一段外文 → 松手约 200ms → 选区正下方出现译文卡片。
+> 上图是卡片外观的**示意**（非真实截图）。实际效果：选中一段外文 → 松手约 200ms → 选区右下角出现小圆点 → 点击圆点 → 选区下方出现译文卡片。
 
 ---
 
 ## 特性
 
-- **划词即译**：松开鼠标约 200ms 后自动翻译，落点在选区正下方（下方空间不够会自动翻到上方）。
-- **自动判断要不要翻**：纯中文选区直接跳过（省掉一次「翻完还是原文」的无用请求）；日语、韩语因为有假名/谚文会被正确判定为「需要翻译」。
+- **点圆点才翻**：松开鼠标约 200ms 后，只在选区最右下角亮起一个 10px、半透明的橙色小圆点（略微溢出选区，和蓝色选区区分开；悬停变清晰）；点它才发送翻译请求，译文卡片出现在选区下方（下方空间不够会自动翻到上方）。不点就不翻，省 token。
+- **自动判断要不要翻**：纯中文选区连圆点都不会出现（省掉一次「翻完还是原文」的无用请求）；日语、韩语因为有假名/谚文会被正确判定为「需要翻译」。
 - **不打扰输入**：在输入框、文本域、`contenteditable` 里的选区不会触发。
-- **自动识别源语言**：英文、日文、德文等都能识别，卡片上会显示「英语 → 简体中文」。
+- **自动识别源语言**：不是只支持英语。主后端 Bing 用 `auto-detect`，英、日、法、德、西、俄等都能识别；加载时显示「自动识别 → 简体中文」，返回后显示识别到的语种，例如「法语 → 简体中文」。
 - **缓存**：同一段文本第二次选中是**瞬时**返回（内存 LRU，宿主与前端各一层）。
 - **美观且跟主题**：毛玻璃卡片、圆角、柔和投影，自动跟随 DSH / 系统的明暗主题；带骨架屏加载态；尊重 `prefers-reduced-motion`。
-- **可交互**：一键复制译文、重新翻译、Esc / 点空白处关闭。
-- **多后端回退**：主用 cn.bing.com，失败自动切 MyMemory。
+- **可交互**：一键复制译文、重新翻译、Esc / 点空白处关闭；点空白处也会收起小圆点。
+- **多后端回退**：主用 cn.bing.com，失败自动切 MyMemory；两者都自动识别源语言。
 - **零依赖、零构建**：纯 JavaScript，没有第三方依赖，也没有 `prepare`/`build` 脚本。
 
 ## 安装
@@ -65,8 +65,9 @@ dsh plugin --profile desktop add "link:/absolute/path/to/dsh-translate-on-select
 重启后自检：
 
 1. 右下角**不应**出现任何东西（本插件没有常驻图标，这是正常的）。
-2. 在任意助手回复里**用鼠标选中一段英文** → 选区下方应浮出译文卡片。
-3. 若没反应：打开开发者工具看 Console 有没有 `/dsh-translate/client.js` 的报错；Network 里应能看到该请求返回 200。
+2. 在任意助手回复里**用鼠标选中一段英文** → 选区右下角应出现一个橙色小圆点。
+3. **点击小圆点** → 选区下方浮出译文卡片；不点圆点则不会发起翻译请求。
+4. 若没反应：打开开发者工具看 Console 有没有 `/dsh-translate/client.js` 的报错；Network 里应能看到该请求返回 200。
 
 ## 配置
 
@@ -104,7 +105,7 @@ dsh plugin --profile desktop add "link:/absolute/path/to/dsh-translate-on-select
 - **译文是「重排版」的**：长文本按 4000 字符分片，各片独立翻译后拼接，所以长段的换行可能与原文不完全一致（字符顺序与内容不丢）。
 - **延迟**：短句约 0.7–1.4s，2000 字符级别约 4s。没有流式输出，用骨架屏顶着。
 - **公共接口的稳定性不由我们控制**：Bing 的 `ttranslatev3` 靠页面里的 `params_AbusePreventionHelper` token（1 小时有效，自动续期），页面结构变了就可能失效；MyMemory 匿名额度很小。两者都挂时会显示带原因的失败卡片，可点 ⟳ 重试。
-- 滚动或缩放窗口时卡片会**收起**（选区会跟着动，钉在原位必然错位）。
+- 滚动或缩放窗口时，小圆点和卡片会**收起**（选区会跟着动，钉在原位必然错位）。
 - 选中 20000 字符以上不翻译。
 
 ## 卸载
@@ -125,7 +126,7 @@ dsh-translate-on-select/
 │   ├── index.js          # 宿主：注入行 + 本地路由 + 信任栅栏 + 配置
 │   └── providers.mjs     # 翻译后端：Bing / MyMemory + 分片 + 缓存
 ├── assets/
-│   └── translate.js      # 前端：选区监听 + 卡片（样式内嵌）
+│   └── translate.js      # 前端：选区监听 + 触发圆点 + 卡片（样式内嵌）
 ├── test/
 │   └── providers-test.mjs # 后端自测（会真实联网）
 └── docs/preview.svg      # 卡片外观示意
@@ -171,9 +172,10 @@ node test/providers-test.mjs
 ## English
 
 A select-to-translate plugin for the DeepSeek Harness (DSH) desktop app. Select any
-non-Chinese text with the mouse, and a floating card with the Simplified Chinese
+non-Chinese text with the mouse, and a small dot appears at the bottom-right corner of
+the selection. Click the dot to translate; a floating card with the Simplified Chinese
 translation appears right below the selection — no hotkey, no browser extension,
-no leaving the page.
+no leaving the page, and no request until you click.
 
 ```sh
 dsh plugin --profile desktop add dsh-translate-on-select

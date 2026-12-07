@@ -1,6 +1,7 @@
 /* dsh-translate-on-select —— 前端划词翻译卡片。
  *
- * 行为：鼠标选中非中文内容 → 在选区下方浮出一张卡片，就地显示简体中文译文。
+ * 行为：鼠标选中非中文内容 → 在选区最右下角亮起小圆点 → 点击圆点才发请求，
+ * 并在选区下方浮出卡片显示简体中文译文。不点圆点不会产生任何翻译请求。
  * 纯原生实现，不依赖 DSH 内部模块；样式全部收在下面的 CSS 字符串里。
  */
 ;(function () {
@@ -86,6 +87,21 @@
     // 底栏
     '.dsh-tg-foot{display:flex;align-items:center;gap:6px;padding:0 12px 9px;font-size:11px;color:var(--tg-muted)}',
     '.dsh-tg-dot{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.55;flex:0 0 auto}',
+
+    // 划词后的触发圆点：选中只负责亮起它，点了才发翻译请求
+    '.dsh-tg-trigger{',
+    '  position:fixed;z-index:2147482999;box-sizing:border-box;display:block;',
+    '  width:10px;height:10px;padding:0;margin:0;border:0;border-radius:50%;',
+    '  background:linear-gradient(135deg,#fbbf24,#f97316);',
+    '  box-shadow:0 0 0 1.5px rgba(255,255,255,.9),0 1px 5px rgba(234,88,12,.45);',
+    '  cursor:pointer;opacity:0;pointer-events:none;transform:scale(.4);',
+    '  transition:opacity .12s ease,transform .14s cubic-bezier(.2,.8,.2,1),box-shadow .12s ease;',
+    '}',
+    '.dsh-tg-trigger[data-show="1"]{opacity:.6;pointer-events:auto;transform:scale(1)}',
+    '.dsh-tg-trigger:hover{opacity:1;transform:scale(1.35);box-shadow:0 0 0 2px rgba(255,255,255,.95),0 2px 8px rgba(234,88,12,.55)}',
+    '.dsh-tg-trigger:active{transform:scale(.9)}',
+    '.dsh-tg-trigger:focus-visible{opacity:1;outline:2px solid #f97316;outline-offset:1px}',
+    '@media (prefers-reduced-motion:reduce){.dsh-tg-trigger{transition:none}}',
   ].join('\n')
 
   function ensureStyle() {
@@ -168,6 +184,10 @@
   var inflight = null
   var hideTimer = null
 
+  // 选区右下角的触发点，以及它代表的选区内容
+  var trigger = null
+  var pending = null
+
   function buildCard() {
     ensureStyle()
     card = document.createElement('div')
@@ -244,7 +264,7 @@
     els.copy.style.display = ''
 
     if (!state.result) {
-      els.meta.textContent = '正在翻译…'
+      els.meta.textContent = '自动识别 → ' + targetName(state.to)
       els.body.innerHTML = renderSkeleton()
       els.foot.textContent = ''
       return
@@ -252,7 +272,7 @@
 
     var r = state.result
     var from = langName(r.detected)
-    els.meta.textContent = (from ? from + ' → ' : '') + targetName(state.to)
+    els.meta.textContent = (from ? from + ' → ' : '自动识别 → ') + targetName(state.to)
     els.body.textContent = r.translation
 
     var parts = []
@@ -333,6 +353,68 @@
       inflight = null
     }
     card.style.display = 'none'
+  }
+
+  // ------------------------------------------------------------ 触发圆点
+  function buildTrigger() {
+    ensureStyle()
+    trigger = document.createElement('button')
+    trigger.type = 'button'
+    trigger.className = 'dsh-tg-trigger'
+    trigger.setAttribute('aria-label', '翻译选中的文字')
+    trigger.title = '翻译选中的文字'
+    // 按下时别让浏览器清掉选区，也别让页面的 mousedown 关闭逻辑吃掉这次点击
+    trigger.addEventListener('mousedown', function (e) {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    trigger.addEventListener('click', function (e) {
+      e.preventDefault()
+      e.stopPropagation()
+      triggerTranslate()
+    })
+    document.body.appendChild(trigger)
+    return trigger
+  }
+
+  function ensureTrigger() {
+    if (trigger && trigger.isConnected) return trigger
+    trigger = null
+    return buildTrigger()
+  }
+
+  function showTrigger(text, rect) {
+    ensureTrigger()
+    pending = { text: text, rect: rect }
+    var vw = window.innerWidth
+    var vh = window.innerHeight
+    var size = 10
+    var overflow = 3
+    // 贴住最后一行选区的右下角，并稍微溢出到选区外，避免完全埋进蓝色选区里
+    var left = rect.right - size + overflow
+    var top = rect.bottom - size + overflow
+    var margin = 4
+    if (left + size > vw - margin) left = vw - size - margin
+    if (top + size > vh - margin) top = vh - size - margin
+    if (left < margin) left = margin
+    if (top < margin) top = margin
+    trigger.style.left = Math.round(left) + 'px'
+    trigger.style.top = Math.round(top) + 'px'
+    trigger.getBoundingClientRect() // 先量一次，保证从 scale(.4) 过渡到 1 有动画
+    trigger.setAttribute('data-show', '1')
+  }
+
+  function hideTrigger(clearPending) {
+    if (trigger) trigger.removeAttribute('data-show')
+    if (clearPending !== false) pending = null
+  }
+
+  function triggerTranslate() {
+    if (!pending) return
+    var next = pending
+    hideTrigger()
+    show(next.text, next.rect)
+    run(next.text, {})
   }
 
   // ------------------------------------------------------------ 取译文
@@ -442,41 +524,57 @@
 
   function check() {
     var sel = window.getSelection()
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      hideTrigger()
+      return
+    }
     var raw = sel.toString()
-    if (!raw) return
+    if (!raw) {
+      hideTrigger()
+      return
+    }
     var text = raw.replace(/^\s+|\s+$/g, '')
-    if (text.length < MIN_CHARS) return
-    if (text.length > MAX_CHARS) {
-      // 太长就不翻，避免把一整篇文档丢出去
+    if (text.length < MIN_CHARS || text.length > MAX_CHARS) {
+      // 太短不值得翻；太长（比如整篇文档）也不发出去
+      hideTrigger()
       return
     }
 
     var range = sel.getRangeAt(0)
     var node = range.startContainer
     var el = node && node.nodeType === 1 ? node : node && node.parentElement
-    if (inEditable(el)) return
-    if (isAlreadyChinese(text)) return
+    if (inEditable(el) || isAlreadyChinese(text)) {
+      hideTrigger()
+      return
+    }
 
-    // Ctrl+A 全选整页时不该弹卡片：那既不是"划词"，也会把整篇内容发出去
+    // Ctrl+A 全选整页时不该亮圆点：那既不是"划词"，也会把整篇内容发出去
     try {
       var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').replace(/^\s+|\s+$/g, '')
-      if (bodyText && text === bodyText) return
+      if (bodyText && text === bodyText) {
+        hideTrigger()
+        return
+      }
     } catch (err) {}
 
     var rects = range.getClientRects ? range.getClientRects() : null
     var rect = null
     if (rects && rects.length) rect = rects[rects.length - 1]
     if (!rect || (!rect.width && !rect.height)) rect = range.getBoundingClientRect()
-    if (!rect || (!rect.width && !rect.height)) return
+    if (!rect || (!rect.width && !rect.height)) {
+      hideTrigger()
+      return
+    }
 
-    show(text, rect)
-    run(text, {})
+    // 新选区不再自动请求，只亮起右下角的小圆点；点它才翻译
+    if (state.visible) hide()
+    showTrigger(text, rect)
   }
 
   document.addEventListener(
     'mouseup',
     function (e) {
+      if (trigger && trigger.contains(e.target)) return
       if (card && card.contains(e.target)) return
       schedule()
     },
@@ -495,7 +593,9 @@
   document.addEventListener(
     'mousedown',
     function (e) {
+      if (trigger && trigger.contains(e.target)) return
       if (card && card.contains(e.target)) return
+      hideTrigger()
       if (state.visible) hide()
     },
     true,
@@ -504,7 +604,10 @@
   document.addEventListener(
     'keydown',
     function (e) {
-      if (e.key === 'Escape' && state.visible) hide()
+      if (e.key === 'Escape') {
+        hideTrigger()
+        if (state.visible) hide()
+      }
     },
     true,
   )
@@ -515,11 +618,13 @@
     'scroll',
     function (e) {
       if (card && e.target && card.contains(e.target)) return
+      hideTrigger()
       if (state.visible) hide()
     },
     true,
   )
   window.addEventListener('resize', function () {
+    hideTrigger()
     if (state.visible) hide()
   })
 
